@@ -1,3 +1,4 @@
+import logging
 from datetime import date as date_module
 from decimal import Decimal
 from dateutil.relativedelta import relativedelta
@@ -22,6 +23,7 @@ from notifications.models import Notification
 from .models import (
     Teacher, Student, Plan, StudentPlan, StudentPlanStatus, SchoolLevel,
     Invoice, InvoiceLine, InvoiceType, InvoiceStatus,
+    Payment,
 )
 from .serializers import (
     TeacherReadSerializer, TeacherCreateSerializer, TeacherUpdateSerializer,
@@ -29,7 +31,10 @@ from .serializers import (
     StudentCreateAccountSerializer,
     PlanSerializer, StudentPlanSerializer, StudentPlanWriteSerializer,
     BatchPlanItemSerializer, InvoiceSerializer,
+    PaymentSerializer, PaymentCreateSerializer,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class DashboardStatsView(APIView):
@@ -217,7 +222,8 @@ class StudentViewSet(ViewSet):
         history_data = StudentPlanSerializer(qs, many=True).data
 
         all_sps = list(qs)
-        total_paid = sum(float(sp.plan.price) for sp in all_sps)
+        # Decimal, not float — cents must survive so this matches the payment totals.
+        total_owed = student.total_owed
         total_purchased = sum(sp.total_sessions for sp in all_sps)
         total_used = sum(sp.total_sessions - sp.remaining_sessions for sp in all_sps)
         total_debt = sum(-sp.remaining_sessions for sp in all_sps if sp.remaining_sessions < 0)
@@ -225,12 +231,68 @@ class StudentViewSet(ViewSet):
         return Response({
             'history': history_data,
             'summary': {
-                'total_paid': total_paid,
+                'total_paid': total_owed,
                 'total_purchased': total_purchased,
                 'total_used': total_used,
                 'total_debt': total_debt,
             },
         })
+
+    @action(detail=True, methods=['get', 'post'], url_path='payments')
+    def payments(self, request, pk=None):
+        """GET  → payments list + total_owed / total_paid / remaining.
+        POST → record one payment and return it with the refreshed totals.
+        """
+        student = get_object_or_404(Student, pk=pk)
+
+        if request.method == 'GET':
+            return Response(self._payment_totals(student))
+
+        serializer = PaymentCreateSerializer(data=request.data, context={'student': student})
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        with transaction.atomic():
+            payment = Payment.objects.create(
+                receipt_number=Payment.next_receipt_number(),
+                student=student,
+                amount=data['amount'],
+                method=data['method'],
+                note=data.get('note', ''),
+                created_by=request.user,
+            )
+
+        logger.info(
+            'Payment recorded: receipt=%s amount=%s student_id=%s by_user_id=%s',
+            payment.receipt_number, payment.amount, student.id, request.user.id,
+        )
+
+        body = self._payment_totals(student)
+        body['payment'] = PaymentSerializer(payment).data
+        return Response(body, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=['get'], url_path=r'payments/(?P<payment_id>\d+)/receipt')
+    def payment_receipt(self, request, pk=None, payment_id=None):
+        """Thermal-roll receipt for one payment."""
+        from .payment_receipt_pdf import generate_payment_receipt_pdf
+
+        student = get_object_or_404(Student, pk=pk)
+        payment = get_object_or_404(Payment, pk=payment_id, student=student)
+        pdf = generate_payment_receipt_pdf(payment.id)
+        response = HttpResponse(pdf, content_type='application/pdf')
+        response['Content-Disposition'] = f'inline; filename="receipt-{payment.receipt_number}.pdf"'
+        return response
+
+    @staticmethod
+    def _payment_totals(student):
+        """Balance is always derived here, never read from a stored column."""
+        payments = student.payments.select_related('created_by').all()
+        return {
+            'total_owed': student.total_owed,
+            'total_paid': student.total_paid,
+            'remaining': student.remaining_balance,
+            'payments': PaymentSerializer(payments, many=True).data,
+        }
 
     @action(detail=False, methods=['get'], url_path='expired-plans')
     def expired_plans(self, request):

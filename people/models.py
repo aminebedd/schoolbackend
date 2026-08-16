@@ -2,6 +2,8 @@ from decimal import Decimal
 from datetime import datetime as _dt
 
 from django.db import models
+from django.db.models import Sum
+from django.utils import timezone
 from accounts.models import User
 
 
@@ -69,6 +71,27 @@ class Student(models.Model):
     @property
     def active_plan(self):
         return self.plans.filter(status=StudentPlanStatus.ACTIVE).first()
+
+    # ── Money ────────────────────────────────────────────────────────────────
+    # Decimal throughout: binary floats lose cents and the totals stop matching.
+    # The remaining balance is always derived, never stored.
+
+    @property
+    def total_owed(self):
+        """Sum of the price of every subscription this student has taken."""
+        total = self.plans.aggregate(t=Sum('plan__price'))['t']
+        return total if total is not None else Decimal('0.00')
+
+    @property
+    def total_paid(self):
+        """Sum of every payment actually recorded for this student."""
+        total = self.payments.aggregate(t=Sum('amount'))['t']
+        return total if total is not None else Decimal('0.00')
+
+    @property
+    def remaining_balance(self):
+        """Owed minus paid. Negative means the student paid in advance."""
+        return self.total_owed - self.total_paid
 
 
 class Plan(models.Model):
@@ -193,3 +216,55 @@ class InvoiceLine(models.Model):
 
     def __str__(self):
         return f'{self.invoice.invoice_number} — {self.class_ref.name}'
+
+
+# ── Payment ──────────────────────────────────────────────────────────────────
+
+class PaymentMethod(models.TextChoices):
+    CASH     = 'CASH',     'Espèces'
+    TRANSFER = 'TRANSFER', 'Virement'
+    CHEQUE   = 'CHEQUE',   'Chèque'
+
+
+class Payment(models.Model):
+    """A single amount actually handed over by a student.
+
+    The remaining balance is never stored here — it is derived from
+    Student.total_owed minus the sum of these rows, so it cannot drift.
+    """
+    receipt_number = models.CharField(max_length=20, unique=True)
+    student        = models.ForeignKey(Student, on_delete=models.CASCADE, related_name='payments')
+    amount         = models.DecimalField(max_digits=10, decimal_places=2)
+    paid_at        = models.DateTimeField(default=timezone.now)
+    method         = models.CharField(max_length=10, choices=PaymentMethod.choices, default=PaymentMethod.CASH)
+    note           = models.TextField(blank=True)
+    created_by     = models.ForeignKey(User, on_delete=models.PROTECT, related_name='created_payments')
+    created_at     = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-paid_at', '-id']
+
+    def __str__(self):
+        return f'{self.receipt_number} — {self.student} — {self.amount}'
+
+    @classmethod
+    def next_receipt_number(cls):
+        """Allocate the next EXC-<year>-NNNN number.
+
+        Must be called inside transaction.atomic(). select_for_update() locks the
+        current highest row so a concurrent transaction blocks instead of reading
+        the same sequence value; the unique constraint on receipt_number is the
+        backstop for the very first number of a year, when there is no row to lock.
+        """
+        year = timezone.localdate().year
+        prefix = f'EXC-{year}-'
+        last = (
+            cls.objects
+            .select_for_update()
+            .filter(receipt_number__startswith=prefix)
+            .order_by('-receipt_number')
+            .values_list('receipt_number', flat=True)
+            .first()
+        )
+        seq = int(last.rsplit('-', 1)[-1]) + 1 if last else 1
+        return f'{prefix}{seq:04d}'

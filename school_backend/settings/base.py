@@ -156,6 +156,13 @@ LOGGING = {
             'backupCount': 5,
             'formatter': 'verbose',
         },
+        'app_file': {
+            'class': 'logging.handlers.RotatingFileHandler',
+            'filename': BASE_DIR / 'logs' / 'app.log',
+            'maxBytes': 1024 * 1024 * 5,
+            'backupCount': 5,
+            'formatter': 'verbose',
+        },
     },
     'loggers': {
         'django': {
@@ -175,7 +182,7 @@ LOGGING = {
         },
     },
     'root': {
-        'handlers': ['console'],
+        'handlers': ['console', 'app_file'],
         'level': 'INFO',
     },
 }

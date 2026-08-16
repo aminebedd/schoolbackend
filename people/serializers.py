@@ -9,6 +9,7 @@ from classes.models import Class
 from .models import (
     Teacher, Student, Plan, StudentPlan, StudentPlanStatus,
     Invoice, InvoiceLine, InvoiceType, InvoiceStatus,
+    Payment, PaymentMethod,
 )
 
 
@@ -332,3 +333,55 @@ class StudentCreateAccountSerializer(serializers.Serializer):
         student.save(update_fields=['user'])
         student._plain_password = password
         return student
+
+
+# ── Payment ─────────────────────────────────────────────────────────────────────
+
+# Model choices carry French labels like the rest of the models; the UI and the
+# receipt are Arabic-only, so the Arabic label lives here.
+PAYMENT_METHOD_AR = [
+    (PaymentMethod.CASH,     'نقدًا'),
+    (PaymentMethod.TRANSFER, 'تحويل بنكي'),
+    (PaymentMethod.CHEQUE,   'شيك'),
+]
+
+
+class PaymentSerializer(serializers.ModelSerializer):
+    method_display  = serializers.SerializerMethodField()
+    created_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Payment
+        fields = [
+            'id', 'receipt_number', 'student', 'amount', 'paid_at',
+            'method', 'method_display', 'note', 'created_by', 'created_by_name', 'created_at',
+        ]
+        read_only_fields = ['id', 'receipt_number', 'student', 'created_by', 'created_at']
+
+    def get_method_display(self, obj):
+        return dict(PAYMENT_METHOD_AR).get(obj.method, obj.method)
+
+    def get_created_by_name(self, obj):
+        if not obj.created_by:
+            return None
+        return obj.created_by.full_name or obj.created_by.email
+
+
+class PaymentCreateSerializer(serializers.Serializer):
+    """Validates a new payment. The student is taken from the URL, never the body."""
+    amount = serializers.DecimalField(max_digits=10, decimal_places=2)
+    method = serializers.ChoiceField(choices=PaymentMethod.choices, default=PaymentMethod.CASH)
+    note   = serializers.CharField(required=False, allow_blank=True, default='')
+
+    def validate_amount(self, value):
+        if value <= Decimal('0.00'):
+            raise serializers.ValidationError('يجب أن يكون المبلغ أكبر من صفر.')
+        return value
+
+    def validate(self, attrs):
+        student = self.context['student']
+        if not student.plans.exists():
+            raise serializers.ValidationError(
+                {'amount': 'لا يمكن تسجيل دفعة لتلميذ بدون اشتراك.'}
+            )
+        return attrs
