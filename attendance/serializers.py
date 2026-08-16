@@ -32,7 +32,7 @@ class AttendanceSerializer(serializers.ModelSerializer):
         return obj.class_ref.color
 
     def get_level_display(self, obj):
-        return obj.class_ref.get_level_display()
+        return obj.class_ref.level
 
     def get_marked_by_name(self, obj):
         return obj.marked_by.email if obj.marked_by else None

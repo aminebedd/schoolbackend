@@ -130,7 +130,7 @@ class ClassViewSet(ViewSet):
 
     @action(detail=False, methods=['get'], url_path='today', permission_classes=[IsAdmin])
     def today(self, request):
-        today = timezone.now().date()
+        today = timezone.localdate()
         weekday = today.weekday()
         schedules = (
             Schedule.objects
@@ -225,7 +225,7 @@ class MyScheduleView(APIView):
             .prefetch_related('cancellations')
             .order_by('day_of_week', 'start_time')
         )
-        today = timezone.now().date()
+        today = timezone.localdate()
         return Response(TodaySessionSerializer(
             schedules, many=True, context={'date': today, 'student': student}
         ).data)

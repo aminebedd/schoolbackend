@@ -150,7 +150,7 @@ class InvoiceStatus(models.TextChoices):
 
 class Invoice(models.Model):
     invoice_number      = models.CharField(max_length=20, unique=True)
-    student             = models.ForeignKey(Student, on_delete=models.PROTECT, related_name='invoices')
+    student             = models.ForeignKey(Student, on_delete=models.CASCADE, related_name='invoices')
     invoice_type        = models.CharField(max_length=10, choices=InvoiceType.choices)
     status              = models.CharField(max_length=10, choices=InvoiceStatus.choices, default=InvoiceStatus.PAID)
     subtotal            = models.DecimalField(max_digits=10, decimal_places=2)
@@ -183,7 +183,7 @@ class Invoice(models.Model):
 
 class InvoiceLine(models.Model):
     invoice       = models.ForeignKey(Invoice, on_delete=models.CASCADE, related_name='lines')
-    class_ref     = models.ForeignKey('classes.Class', on_delete=models.PROTECT, related_name='+')
+    class_ref     = models.ForeignKey('classes.Class', on_delete=models.CASCADE, related_name='+')
     plan          = models.ForeignKey(Plan, on_delete=models.PROTECT, related_name='+')
     sessions      = models.IntegerField()
     debt_deducted = models.IntegerField(default=0)

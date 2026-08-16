@@ -1,5 +1,5 @@
-from datetime import date as today_date
 from django.db import transaction
+from django.utils import timezone
 from django.db.models import Count, Q
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -169,7 +169,7 @@ class AttendanceStatsView(APIView):
     permission_classes = [IsAuthenticated, IsAdminOrTeacher]
 
     def get(self, request):
-        today = today_date.today()
+        today = timezone.localdate()
         year, month = today.year, today.month
 
         month_param = request.query_params.get('month')
@@ -200,7 +200,7 @@ class AttendanceStatsView(APIView):
                 'class_id': cls.id,
                 'class_name': cls.name,
                 'class_color': cls.color,
-                'level_display': cls.get_level_display(),
+                'level_display': cls.level,
                 'total': total,
                 'present': agg['present'],
                 'absent': agg['absent'],
@@ -261,7 +261,7 @@ class UnmarkedTodayView(APIView):
     permission_classes = [IsAuthenticated, IsAdminOrTeacher]
 
     def get(self, request):
-        today = today_date.today()
+        today = timezone.localdate()
         weekday = today.weekday()
 
         scheduled_class_ids = (
@@ -292,7 +292,7 @@ class UnmarkedTodayView(APIView):
                 'class_id': cls.id,
                 'class_name': cls.name,
                 'class_color': cls.color,
-                'level_display': cls.get_level_display(),
+                'level_display': cls.level,
                 'teacher_name': teacher_name,
             })
 

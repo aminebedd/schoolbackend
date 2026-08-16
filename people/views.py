@@ -96,7 +96,13 @@ class TeacherViewSet(ViewSet):
         teacher = get_object_or_404(Teacher.objects.select_related('user'), pk=pk)
         user = teacher.user
         teacher.delete()
-        user.delete()
+        try:
+            user.delete()
+        except ProtectedError:
+            return Response(
+                {'detail': 'لا يمكن حذف حساب المستخدم لأنه مرتبط بسجلات أخرى.'},
+                status=status.HTTP_409_CONFLICT,
+            )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
