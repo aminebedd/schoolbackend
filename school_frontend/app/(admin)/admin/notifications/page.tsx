@@ -1,5 +1,0 @@
-import { NotificationsPageContent } from '@/components/notifications-page'
-
-export default function AdminNotificationsPage() {
-  return <NotificationsPageContent />
-}
